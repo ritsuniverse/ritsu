@@ -38,9 +38,11 @@ using osu.Game.Graphics;
 using osu.Game.Graphics.Backgrounds;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.Cursor;
+using osu.Game.Graphics.RitsuBadges;
 using osu.Game.Graphics.Sprites;
 using osu.Game.Graphics.UserInterface;
 using osu.Game.Graphics.UserInterfaceV2;
+using osu.Game.Offline.Ranked;
 using osu.Game.Online.Leaderboards;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Dialog;
@@ -1131,6 +1133,7 @@ namespace osu.Game.LocalPriority
                 currentTop.CountdownEnd = profile.Id == dyingProfileId ? manager.LastLookEndTime : null;
                 updateLastLookFade(currentTop.CountdownEnd);
                 currentTop.DetailSlot.Child = currentDetail = new DetailSection(profile, manager, stats, localRank, profileRuleset.Value);
+                currentTop.SetMastery(stats?.ModMastery, scrollToMastery);
             }
             else
             {
@@ -1166,6 +1169,7 @@ namespace osu.Game.LocalPriority
                 showCountdownAboveFade(currentTop);
                 updateLastLookFade(currentTop.CountdownEnd);
                 currentTop.DetailSlot.Child = currentDetail = new DetailSection(profile, manager, stats, localRank, profileRuleset.Value);
+                currentTop.SetMastery(stats?.ModMastery, scrollToMastery);
             }
 
             holdPageHeight();
@@ -1200,9 +1204,10 @@ namespace osu.Game.LocalPriority
                 expandedListsKey = listsKey;
             }
 
-            // Default order: Scores first, then Historical; each profile can drag its own order, like supporters can.
+            // Default order: Mod Mastery, Scores, then Historical; each profile can drag its own order, like supporters can.
             var profileSections = new ProfileSection[]
             {
+                masteryPanel = new ModMasteryPanel(stats.ModMastery),
                 new ScoresPanel(stats, score => presentScore(score, ScorePresentType.Results), score => scoreMenu(profile.Id, score), expandedLists)
                 {
                     ShowBeatmap = score => presentScore(score, null),
@@ -1249,6 +1254,14 @@ namespace osu.Game.LocalPriority
                         scroll.ScrollIntoView(scoresSection);
                 });
             }
+        }
+
+        private ModMasteryPanel? masteryPanel;
+
+        private void scrollToMastery()
+        {
+            if (masteryPanel?.Parent == sections)
+                scroll.ScrollIntoView(masteryPanel);
         }
 
         /// <summary>
@@ -1894,6 +1907,14 @@ namespace osu.Game.LocalPriority
                                                         },
                                                     },
                                                 },
+                                                // The best mod mastery badges and the button down to "Mod Mastery" (see SetMastery).
+                                                showcaseSlot = new Container
+                                                {
+                                                    Anchor = Anchor.CentreRight,
+                                                    Origin = Anchor.CentreRight,
+                                                    AutoSizeAxes = Axes.Both,
+                                                    Padding = new MarginPadding { Right = WaveOverlayContainer.HORIZONTAL_PADDING },
+                                                },
                                                 countdown = new OsuSpriteText
                                                 {
                                                     Anchor = Anchor.Centre,
@@ -2002,6 +2023,19 @@ namespace osu.Game.LocalPriority
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
             };
+
+            private Container showcaseSlot = null!;
+
+            /// <summary>
+            /// Shows the best mod mastery badges right of the name once the statistics are known (nothing while they load).
+            /// </summary>
+            public void SetMastery(IReadOnlyDictionary<string, int>? mastery, Action openMastery)
+            {
+                if (mastery == null)
+                    showcaseSlot.Clear();
+                else
+                    showcaseSlot.Child = new MasteryShowcase(mastery, openMastery);
+            }
 
             protected override void LoadComplete()
             {
@@ -2895,6 +2929,13 @@ namespace osu.Game.LocalPriority
             private readonly int? localRank;
             private readonly RulesetInfo? ruleset;
 
+            private ProfileValueDisplay ritsuRanking = null!;
+
+            [Resolved(canBeNull: true)]
+            private RitsuRankedApi? rankedApi { get; set; }
+
+            private readonly CancellationTokenSource rankedRead = new CancellationTokenSource();
+
             public DetailSection(LocalProfile profile, LocalProfileManager manager, LocalProfileStatistics? stats, int? localRank, RulesetInfo? ruleset)
             {
                 this.profile = profile;
@@ -2926,11 +2967,14 @@ namespace osu.Game.LocalPriority
                             RelativeSizeAxes = Axes.Both,
                             Colour = colours.Background5,
                         },
+                        gradesBlock(colours, stats),
                         new GridContainer
                         {
                             RelativeSizeAxes = Axes.X,
                             AutoSizeAxes = Axes.Y,
                             Padding = new MarginPadding { Horizontal = WaveOverlayContainer.HORIZONTAL_PADDING, Vertical = 15 },
+                            // The grades block sits below, in its own band.
+                            Margin = new MarginPadding { Bottom = grades_block_height },
                             ColumnDimensions = new[]
                             {
                                 new Dimension(),
@@ -2957,13 +3001,15 @@ namespace osu.Game.LocalPriority
                                                 Spacing = new Vector2(40, 0),
                                                 Children = new Drawable[]
                                                 {
-                                                    // Like the website's "Global Ranking" / "Country Ranking".
+                                                    // Like the website's "Global Ranking" / "Country Ranking": the Ranked board first, then this client, then the estimate.
+                                                    ritsuRanking = (ProfileValueDisplay)bigValue(@"Ritsu Ranking", @"-",
+                                                        profile.Ranked ? @"Your place on the Ritsu Ranked board." : @"Only the Ranked profile has a place on the Ritsu Ranked board."),
+                                                    bigValue(@"Local Ranking", localRank != null ? $@"#{localRank}" : @"-"),
                                                     bigValue(@"Estimated Global Ranking",
                                                         stats?.EstimatedGlobalRank != null ? $@"#{stats.EstimatedGlobalRank:N0}" : @"-",
                                                         ruleset != null && LocalPriorityPolicy.HasRankEstimate(ruleset.ShortName)
                                                             ? @"Estimate based on top 10000 and 10000 random accounts grabbed."
                                                             : @"Not estimated for this ruleset."),
-                                                    bigValue(@"Local Ranking", localRank != null ? $@"#{localRank}" : @"-"),
                                                 },
                                             },
                                             new LocalPerformanceGraph(stats?.History)
@@ -3000,29 +3046,25 @@ namespace osu.Game.LocalPriority
                                                                 new PerformanceValue(profile, manager,
                                                                     value(@"pp", stats == null ? @"…" : $@"{stats.PP:N0}", performanceTooltip())),
                                                                 value(@"Total Play Time", playTime(time), playTimeTooltip(time)),
-                                                                // Judgement titles in their judgement's colour, like the numbers on the score rows.
-                                                                judgement(@"300", mania ? plays.Count(HitResult.Perfect) + plays.Count(HitResult.Great) : plays.Count(HitResult.Great),
-                                                                    osuColour.ForHitResult(HitResult.Great)),
-                                                                judgement(@"100", plays.Count(HitResult.Ok) + plays.Count(HitResult.Good), osuColour.ForHitResult(HitResult.Ok)),
-                                                                judgement(@"50", plays.Count(HitResult.Meh), osuColour.ForHitResult(HitResult.Meh)),
-                                                                judgement(@"Miss", plays.Count(HitResult.Miss), osuColour.ForHitResult(HitResult.Miss)),
                                                             },
                                                         },
+                                                        // The judgements of every play, at the bottom right next to the statistics box.
                                                         new FillFlowContainer
                                                         {
                                                             AutoSizeAxes = Axes.Both,
                                                             Anchor = Anchor.BottomRight,
                                                             Origin = Anchor.BottomRight,
                                                             Direction = FillDirection.Horizontal,
-                                                            Spacing = new Vector2(6, 0),
+                                                            Spacing = new Vector2(30, 0),
                                                             Margin = new MarginPadding { Left = 20 },
                                                             Children = new Drawable[]
                                                             {
-                                                                grade(ScoreRank.XH, stats?.CountSSH),
-                                                                grade(ScoreRank.X, stats?.CountSS),
-                                                                grade(ScoreRank.SH, stats?.CountSH),
-                                                                grade(ScoreRank.S, stats?.CountS),
-                                                                grade(ScoreRank.A, stats?.CountA),
+                                                                // Judgement titles in their judgement's colour, like the numbers on the score rows.
+                                                                judgement(@"300", mania ? plays.Count(HitResult.Perfect) + plays.Count(HitResult.Great) : plays.Count(HitResult.Great),
+                                                                    osuColour.ForHitResult(HitResult.Great)),
+                                                                judgement(@"100", plays.Count(HitResult.Ok) + plays.Count(HitResult.Good), osuColour.ForHitResult(HitResult.Ok)),
+                                                                judgement(@"50", plays.Count(HitResult.Meh), osuColour.ForHitResult(HitResult.Meh)),
+                                                                judgement(@"Miss", plays.Count(HitResult.Miss), osuColour.ForHitResult(HitResult.Miss)),
                                                             },
                                                         },
                                                     },
@@ -3054,6 +3096,48 @@ namespace osu.Game.LocalPriority
 
                 foreach (var (placeholder, badge) in gradeBadges)
                     liveLayer.Track(placeholder, badge);
+            }
+
+            protected override void LoadComplete()
+            {
+                base.LoadComplete();
+
+                // The Ranked profile's place on the Ritsu board, read like the Ranked overlay does (nothing is sent for other profiles).
+                if (profile.RankedOsuId is not long osuId || rankedApi == null || ruleset == null)
+                    return;
+
+                var api = rankedApi;
+                string mode = ruleset.ShortName;
+                var token = rankedRead.Token;
+
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        var standing = await api.GetPlayerAsync(osuId, mode, token).ConfigureAwait(false);
+
+                        Schedule(() =>
+                        {
+                            if (!token.IsCancellationRequested && standing?.Position is int position)
+                                ritsuRanking.Content.Text = $@"#{position:N0}";
+                        });
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // Server unreachable or session refused: the place stays "-"; the Ranked overlay explains why.
+                        Logger.Log($@"Ritsu: could not read the Ranked place for the profile page: {ex.Message}");
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, token);
+            }
+
+            protected override void Dispose(bool isDisposing)
+            {
+                rankedRead.Cancel();
+                rankedRead.Dispose();
+                base.Dispose(isDisposing);
             }
 
             /// <summary>
@@ -3133,24 +3217,95 @@ namespace osu.Game.LocalPriority
             /// </summary>
             private readonly List<(Drawable Placeholder, Drawable Badge)> gradeBadges = new List<(Drawable, Drawable)>();
 
-            private Drawable grade(ScoreRank rank, int? count) => new FillFlowContainer
+            private const float grades_block_height = 78;
+
+            /// <summary>
+            /// Every grade (Ritsu's twelve, <see cref="RitsuGrade"/>) with how many beatmaps have their best score at it, in a band of its own.
+            /// </summary>
+            private Drawable gradesBlock(OverlayColourProvider colours, LocalProfileStatistics? stats) => new Container
             {
-                AutoSizeAxes = Axes.Both,
-                Direction = FillDirection.Vertical,
-                Spacing = new Vector2(0, 2),
+                RelativeSizeAxes = Axes.X,
+                Height = grades_block_height,
+                Anchor = Anchor.BottomLeft,
+                Origin = Anchor.BottomLeft,
                 Children = new Drawable[]
                 {
-                    // DrawableRank fills its parent, so it needs a fixed-size container inside auto-sized flows.
+                    new Box
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Colour = colours.Background4,
+                        Alpha = 0.5f,
+                    },
+                    new GridContainer
+                    {
+                        RelativeSizeAxes = Axes.Both,
+                        Padding = new MarginPadding { Horizontal = WaveOverlayContainer.HORIZONTAL_PADDING },
+                        ColumnDimensions = new[]
+                        {
+                            new Dimension(GridSizeMode.Absolute, 170),
+                            new Dimension(),
+                        },
+                        Content = new[]
+                        {
+                            new Drawable[]
+                            {
+                                new FillFlowContainer
+                                {
+                                    Anchor = Anchor.CentreLeft,
+                                    Origin = Anchor.CentreLeft,
+                                    AutoSizeAxes = Axes.Both,
+                                    Direction = FillDirection.Vertical,
+                                    Children = new Drawable[]
+                                    {
+                                        new OsuSpriteText
+                                        {
+                                            Text = @"Grades",
+                                            Font = OsuFont.GetFont(size: 16, weight: FontWeight.Bold),
+                                        },
+                                        new OsuSpriteText
+                                        {
+                                            Text = @"best score on each beatmap",
+                                            Font = OsuFont.GetFont(size: 12),
+                                            Colour = colours.Content2,
+                                        },
+                                    },
+                                },
+                                new GridContainer
+                                {
+                                    RelativeSizeAxes = Axes.X,
+                                    AutoSizeAxes = Axes.Y,
+                                    Anchor = Anchor.CentreLeft,
+                                    Origin = Anchor.CentreLeft,
+                                    RowDimensions = new[] { new Dimension(GridSizeMode.AutoSize) },
+                                    ColumnDimensions = RitsuGrades.HIGHEST_FIRST.Select(_ => new Dimension()).ToArray(),
+                                    Content = new[] { RitsuGrades.HIGHEST_FIRST.Select(g => grade(g, stats?.Grades.GetValueOrDefault(g))).ToArray() },
+                                },
+                            },
+                        },
+                    },
+                },
+            };
+
+            private Drawable grade(RitsuGrade grade, int? count) => new FillFlowContainer
+            {
+                AutoSizeAxes = Axes.Both,
+                Anchor = Anchor.TopCentre,
+                Origin = Anchor.TopCentre,
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+                Children = new Drawable[]
+                {
+                    // The badge shines and glows: drawn live above the cached picture, from this placeholder (see LiveLayer).
                     new Container
                     {
-                        Size = new Vector2(50, 25),
-                    }.With(placeholder => gradeBadges.Add((placeholder, new Container { Child = new DrawableRank(rank) }))),
+                        Size = new Vector2(GradeBadge.WIDTH, GradeBadge.HEIGHT),
+                    }.With(placeholder => gradeBadges.Add((placeholder, new GradeBadge(grade)))),
                     new OsuSpriteText
                     {
                         Anchor = Anchor.TopCentre,
                         Origin = Anchor.TopCentre,
                         Text = count?.ToString(@"N0") ?? @"-",
-                        Font = OsuFont.GetFont(size: 13, weight: FontWeight.Bold),
+                        Font = OsuFont.GetFont(size: 14, weight: FontWeight.Bold),
                     },
                 },
             };

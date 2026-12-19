@@ -78,6 +78,16 @@ namespace osu.Game.LocalPriority
         public int CountA { get; init; }
 
         /// <summary>
+        /// Ritsu's grades (<see cref="RitsuGrade"/>) of the best score on each beatmap, like the grade counts above.
+        /// </summary>
+        public IReadOnlyDictionary<RitsuGrade, int> Grades { get; init; } = new Dictionary<RitsuGrade, int>();
+
+        /// <summary>
+        /// Mod mastery: plays graded A or better per mod or combination (see <see cref="LocalPriority.ModMastery"/>), every badge listed.
+        /// </summary>
+        public IReadOnlyDictionary<string, int> ModMastery { get; init; } = new Dictionary<string, int>();
+
+        /// <summary>
         /// Best score per beatmap that gives PP, highest first, with its weighted contribution.
         /// </summary>
         public IReadOnlyList<LocalScoreEntry> BestScores { get; init; } = Array.Empty<LocalScoreEntry>();
@@ -229,6 +239,9 @@ namespace osu.Game.LocalPriority
             public long ClassicScore;
             public ScoreRank Rank;
             public double Accuracy;
+
+            /// <summary>The score's mod acronyms (grades and mod mastery).</summary>
+            public string[] Acronyms = Array.Empty<string>();
             public int MaxCombo;
             public DateTimeOffset Date;
 
@@ -390,6 +403,7 @@ namespace osu.Game.LocalPriority
                         TotalScore = score.TotalScore,
                         Rank = score.Rank,
                         Accuracy = score.Accuracy,
+                        Acronyms = score.APIMods.Select(m => m.Acronym).ToArray(),
                         MaxCombo = score.MaxCombo,
                         Date = score.Date,
                     };
@@ -632,6 +646,8 @@ namespace osu.Game.LocalPriority
                 CountSH = topScorePerBeatmap.Count(s => s.Rank == ScoreRank.SH),
                 CountS = topScorePerBeatmap.Count(s => s.Rank == ScoreRank.S),
                 CountA = topScorePerBeatmap.Count(s => s.Rank == ScoreRank.A),
+                Grades = topScorePerBeatmap.GroupBy(s => RitsuGrades.From(s.Rank, s.Accuracy, s.Acronyms)).ToDictionary(g => g.Key, g => g.Count()),
+                ModMastery = LocalPriority.ModMastery.Count(scores.Select(s => (s.Rank, (IEnumerable<string>)s.Acronyms))),
                 BestScores = bestScores,
                 RecentScores = recent,
                 UncalculatedScores = performance.Count(p => p.Value == null),
