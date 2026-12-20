@@ -6,15 +6,18 @@ using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
 using osu.Framework.Graphics.Shapes;
+using osu.Framework.Graphics.Cursor;
 using osu.Framework.Graphics.Sprites;
 using osu.Framework.Localisation;
 using osu.Game.Graphics;
 using osu.Game.Graphics.Containers;
 using osu.Game.Graphics.RitsuBadges;
 using osu.Game.Graphics.Sprites;
+using osu.Game.Graphics.UserInterface;
 using osu.Game.Overlays;
 using osu.Game.Overlays.Profile;
 using osuTK;
+using osuTK.Graphics;
 
 namespace osu.Game.LocalPriority
 {
@@ -151,72 +154,116 @@ namespace osu.Game.LocalPriority
         }
 
         /// <summary>
-        /// "Mod Mastery": every badge by group, with its tier, its plays graded A or better and the way to the next tier.
+        /// "Mod Mastery": the most advanced badges first, five on one line, then more with "show more" (like Most Played).
+        /// Each badge has one notch per tier below it and, on its right, its plays graded A or better out of the next tier's.
         /// </summary>
-        private partial class ModMasteryPanel : ProfileSection
+        internal partial class ModMasteryPanel : ProfileSection
         {
             public override LocalisableString Title => @"Mod Mastery";
 
             public override string Identifier => @"mastery";
 
-            private readonly IReadOnlyDictionary<string, int> mastery;
+            private static readonly int[] expansion_steps = { 5, 15, int.MaxValue };
 
-            public ModMasteryPanel(IReadOnlyDictionary<string, int> mastery)
+            private const string mastery_list = @"mastery";
+
+            private readonly IReadOnlyDictionary<string, int> mastery;
+            private readonly IDictionary<string, int> expandedLists;
+            private readonly string[] ordered;
+
+            private FillFlowContainer cards = null!;
+            private FillFlowContainer footer = null!;
+
+            public ModMasteryPanel(IReadOnlyDictionary<string, int> mastery, IDictionary<string, int> expandedLists)
             {
                 this.mastery = mastery;
+                this.expandedLists = expandedLists;
+
+                // Highest tier first, then the closest to its next tier, then the most plays; the group order breaks ties.
+                ordered = ModMastery.ALL_KEYS.OrderByDescending(k => ModMastery.TierFor(mastery.GetValueOrDefault(k)))
+                                    .ThenByDescending(k => ModMastery.Progress(mastery.GetValueOrDefault(k)))
+                                    .ThenByDescending(k => mastery.GetValueOrDefault(k))
+                                    .ToArray();
             }
 
             [BackgroundDependencyLoader]
             private void load(OverlayColourProvider colours)
             {
-                var flow = new FillFlowContainer
+                Child = new FillFlowContainer
                 {
                     RelativeSizeAxes = Axes.X,
                     AutoSizeAxes = Axes.Y,
                     Direction = FillDirection.Vertical,
                     Spacing = new Vector2(0, 10),
-                    Child = new OsuSpriteText
+                    Children = new Drawable[]
                     {
-                        Text = $@"Plays graded A or better, for each mod or combination. Tiers at {string.Join(@" / ", ModMastery.STEPS.Skip(1))} plays.",
-                        Font = OsuFont.GetFont(size: 13),
-                        Colour = colours.Content2,
+                        new OsuSpriteText
+                        {
+                            Text = $@"Plays graded A or better, for each mod or combination. Tiers at {string.Join(@" / ", ModMastery.STEPS.Skip(1))} plays.",
+                            Font = OsuFont.GetFont(size: 13),
+                            Colour = colours.Content2,
+                        },
+                        cards = new FillFlowContainer
+                        {
+                            RelativeSizeAxes = Axes.X,
+                            AutoSizeAxes = Axes.Y,
+                            Direction = FillDirection.Full,
+                            // Room above each line for the badges' effects (rising smoke, outline, ring).
+                            Spacing = new Vector2(18, 40),
+                            Padding = new MarginPadding { Top = 30, Left = 10, Bottom = 6 },
+                        },
+                        footer = new FillFlowContainer
+                        {
+                            RelativeSizeAxes = Axes.X,
+                            AutoSizeAxes = Axes.Y,
+                        },
                     },
                 };
 
-                foreach (var (group, keys) in ModMastery.GROUPS)
-                {
-                    flow.Add(new OsuSpriteText
-                    {
-                        Text = group.ToUpperInvariant(),
-                        Font = OsuFont.GetFont(size: 12, weight: FontWeight.Bold),
-                        Colour = colours.Content2,
-                        Margin = new MarginPadding { Top = 6 },
-                    });
+                show(Math.Clamp(expandedLists.TryGetValue(mastery_list, out int step) ? step : 0, 0, expansion_steps.Length - 1));
+            }
 
-                    flow.Add(new FillFlowContainer
+            private void show(int step)
+            {
+                int shown = Math.Min(ordered.Length, expansion_steps[step]);
+
+                foreach (string key in ordered.Skip(cards.Count).Take(shown - cards.Count))
+                    cards.Add(new MasteryCard(key, mastery.GetValueOrDefault(key)));
+
+                footer.Clear();
+
+                if (shown < ordered.Length && step + 1 < expansion_steps.Length)
+                {
+                    footer.Add(new ShowMoreButton
                     {
-                        RelativeSizeAxes = Axes.X,
-                        AutoSizeAxes = Axes.Y,
-                        Direction = FillDirection.Full,
-                        Spacing = new Vector2(12),
-                        Children = keys.Select(k => new MasteryCard(k, mastery.GetValueOrDefault(k))).ToArray(),
+                        Anchor = Anchor.TopCentre,
+                        Origin = Anchor.TopCentre,
+                        Action = () =>
+                        {
+                            expandedLists[mastery_list] = step + 1;
+                            show(step + 1);
+                        },
                     });
                 }
-
-                Child = flow;
             }
         }
 
-        private partial class MasteryCard : CompositeDrawable
+        /// <summary>
+        /// One badge as in the mockup previews/mastery-levels.html (C + D): the badge, a notch per tier below it lit in the mod's colour,
+        /// and on its right the plays graded A or better over the next tier's count.
+        /// </summary>
+        private partial class MasteryCard : CompositeDrawable, IHasTooltip
         {
             private readonly string key;
             private readonly int count;
+
+            public LocalisableString TooltipText { get; private set; }
 
             public MasteryCard(string key, int count)
             {
                 this.key = key;
                 this.count = count;
-                Size = new Vector2(250, 64);
+                Size = new Vector2(196, ModBadge.LARGE_HEIGHT + 12);
             }
 
             [BackgroundDependencyLoader]
@@ -224,63 +271,66 @@ namespace osu.Game.LocalPriority
             {
                 int tier = ModMastery.TierFor(count);
                 var style = ModBadgeStyle.For(key);
-                string next = tier >= ModMastery.MAX_TIER ? @"max tier" : $@"{count:N0} / {ModMastery.STEPS[tier + 1]:N0} A+";
+                bool maxed = tier >= ModMastery.MAX_TIER;
+
+                TooltipText = maxed
+                    ? $@"{style.Name} · tier {tier} (max) · {count:N0} plays graded A or better"
+                    : $@"{style.Name} · tier {tier} · {count:N0} / {ModMastery.STEPS[tier + 1]:N0} plays graded A or better for tier {tier + 1}";
+
+                var badge = new ModBadge(key, tier)
+                {
+                    // Its own tooltip would cover the card's.
+                    TooltipText = TooltipText,
+                };
+
+                var notches = new FillFlowContainer
+                {
+                    AutoSizeAxes = Axes.Both,
+                    Anchor = Anchor.TopCentre,
+                    Origin = Anchor.TopCentre,
+                    Y = ModBadge.LARGE_HEIGHT + 6,
+                    Direction = FillDirection.Horizontal,
+                    Spacing = new Vector2(4, 0),
+                };
+
+                for (int i = 1; i <= ModMastery.MAX_TIER; i++)
+                {
+                    notches.Add(new Circle
+                    {
+                        Size = new Vector2(11, 4),
+                        Colour = i <= tier ? style.Light : colours.Background6,
+                    });
+                }
 
                 InternalChildren = new Drawable[]
                 {
-                    // Only the background is rounded: the badge's effects may reach past the card.
                     new Container
                     {
-                        RelativeSizeAxes = Axes.Both,
-                        Masking = true,
-                        CornerRadius = 10,
-                        Child = new Box
-                        {
-                            RelativeSizeAxes = Axes.Both,
-                            Colour = colours.Background4,
-                        },
-                    },
-                    new ModBadge(key, tier, small: true)
-                    {
-                        Anchor = Anchor.CentreLeft,
-                        Origin = Anchor.CentreLeft,
-                        X = 18,
-                        TooltipText = $@"{style.Name} · tier {tier}",
+                        AutoSizeAxes = Axes.X,
+                        RelativeSizeAxes = Axes.Y,
+                        Children = new Drawable[] { badge, notches },
                     },
                     new FillFlowContainer
                     {
-                        Anchor = Anchor.CentreLeft,
-                        Origin = Anchor.CentreLeft,
-                        X = 128,
-                        Width = 108,
-                        AutoSizeAxes = Axes.Y,
+                        Anchor = Anchor.TopRight,
+                        Origin = Anchor.TopRight,
+                        AutoSizeAxes = Axes.Both,
+                        Y = ModBadge.LARGE_HEIGHT / 2,
+                        Margin = new MarginPadding { Top = -15 },
                         Direction = FillDirection.Vertical,
-                        Spacing = new Vector2(0, 2),
                         Children = new Drawable[]
                         {
                             new OsuSpriteText
                             {
-                                Text = style.Label,
-                                Font = OsuFont.GetFont(size: 14, weight: FontWeight.Bold),
+                                Text = count.ToString(@"N0"),
+                                Font = OsuFont.GetFont(size: 15, weight: FontWeight.Bold),
+                                Colour = tier == 0 ? colours.Content2 : Color4.White,
                             },
                             new OsuSpriteText
                             {
-                                Text = $@"tier {tier} · {next}",
+                                Text = maxed ? @"max" : $@"/ {ModMastery.STEPS[tier + 1]:N0}",
                                 Font = OsuFont.GetFont(size: 11),
-                                Colour = colours.Content2,
-                            },
-                            new Container
-                            {
-                                RelativeSizeAxes = Axes.X,
-                                Height = 4,
-                                Margin = new MarginPadding { Top = 3 },
-                                Masking = true,
-                                CornerRadius = 2,
-                                Children = new Drawable[]
-                                {
-                                    new Box { RelativeSizeAxes = Axes.Both, Colour = colours.Background6 },
-                                    new Box { RelativeSizeAxes = Axes.Both, Width = ModMastery.Progress(count), Colour = style.Light },
-                                },
+                                Colour = colours.Foreground1,
                             },
                         },
                     },

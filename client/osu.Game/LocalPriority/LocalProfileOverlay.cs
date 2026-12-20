@@ -1204,10 +1204,9 @@ namespace osu.Game.LocalPriority
                 expandedListsKey = listsKey;
             }
 
-            // Default order: Mod Mastery, Scores, then Historical; each profile can drag its own order, like supporters can.
+            // Default order: Scores, Mod Mastery, then Historical; each profile can drag its own order, like supporters can.
             var profileSections = new ProfileSection[]
             {
-                masteryPanel = new ModMasteryPanel(stats.ModMastery),
                 new ScoresPanel(stats, score => presentScore(score, ScorePresentType.Results), score => scoreMenu(profile.Id, score), expandedLists)
                 {
                     ShowBeatmap = score => presentScore(score, null),
@@ -1218,6 +1217,7 @@ namespace osu.Game.LocalPriority
                     Scroll = scroll,
                     KeepPageHeight = holdPageHeight,
                 },
+                masteryPanel = new ModMasteryPanel(stats.ModMastery, expandedLists),
                 new HistoricalPanel(stats, presentBeatmap, expandedLists),
             };
 
