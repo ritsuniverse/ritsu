@@ -209,8 +209,8 @@ namespace osu.Game.LocalPriority
                             AutoSizeAxes = Axes.Y,
                             Direction = FillDirection.Full,
                             // Room above each line for the badges' effects (rising smoke, outline, ring).
-                            Spacing = new Vector2(18, 40),
-                            Padding = new MarginPadding { Top = 30, Left = 10, Bottom = 6 },
+                            Spacing = new Vector2(34, 34),
+                            Padding = new MarginPadding { Top = 24, Left = 16, Bottom = 6 },
                         },
                         footer = new FillFlowContainer
                         {
@@ -263,7 +263,7 @@ namespace osu.Game.LocalPriority
             {
                 this.key = key;
                 this.count = count;
-                Size = new Vector2(196, ModBadge.LARGE_HEIGHT + 12);
+                AutoSizeAxes = Axes.Both;
             }
 
             [BackgroundDependencyLoader]
@@ -277,7 +277,7 @@ namespace osu.Game.LocalPriority
                     ? $@"{style.Name} · tier {tier} (max) · {count:N0} plays graded A or better"
                     : $@"{style.Name} · tier {tier} · {count:N0} / {ModMastery.STEPS[tier + 1]:N0} plays graded A or better for tier {tier + 1}";
 
-                var badge = new ModBadge(key, tier)
+                var badge = new ModBadge(key, tier, small: true)
                 {
                     // Its own tooltip would cover the card's.
                     TooltipText = TooltipText,
@@ -288,16 +288,16 @@ namespace osu.Game.LocalPriority
                     AutoSizeAxes = Axes.Both,
                     Anchor = Anchor.TopCentre,
                     Origin = Anchor.TopCentre,
-                    Y = ModBadge.LARGE_HEIGHT + 6,
+                    Y = ModBadge.SMALL_HEIGHT + 5,
                     Direction = FillDirection.Horizontal,
-                    Spacing = new Vector2(4, 0),
+                    Spacing = new Vector2(3, 0),
                 };
 
                 for (int i = 1; i <= ModMastery.MAX_TIER; i++)
                 {
                     notches.Add(new Circle
                     {
-                        Size = new Vector2(11, 4),
+                        Size = new Vector2(8, 3),
                         Colour = i <= tier ? style.Light : colours.Background6,
                     });
                 }
@@ -307,29 +307,30 @@ namespace osu.Game.LocalPriority
                     new Container
                     {
                         AutoSizeAxes = Axes.X,
-                        RelativeSizeAxes = Axes.Y,
+                        Height = ModBadge.SMALL_HEIGHT + 8,
                         Children = new Drawable[] { badge, notches },
                     },
+                    // Right next to the badge, centred on it.
                     new FillFlowContainer
                     {
-                        Anchor = Anchor.TopRight,
-                        Origin = Anchor.TopRight,
+                        Origin = Anchor.CentreLeft,
                         AutoSizeAxes = Axes.Both,
-                        Y = ModBadge.LARGE_HEIGHT / 2,
-                        Margin = new MarginPadding { Top = -15 },
+                        X = badge.Width + 10,
+                        Y = ModBadge.SMALL_HEIGHT / 2,
                         Direction = FillDirection.Vertical,
+                        Spacing = new Vector2(0, -2),
                         Children = new Drawable[]
                         {
                             new OsuSpriteText
                             {
                                 Text = count.ToString(@"N0"),
-                                Font = OsuFont.GetFont(size: 15, weight: FontWeight.Bold),
+                                Font = OsuFont.GetFont(size: 14, weight: FontWeight.Bold),
                                 Colour = tier == 0 ? colours.Content2 : Color4.White,
                             },
                             new OsuSpriteText
                             {
                                 Text = maxed ? @"max" : $@"/ {ModMastery.STEPS[tier + 1]:N0}",
-                                Font = OsuFont.GetFont(size: 11),
+                                Font = OsuFont.GetFont(size: 10),
                                 Colour = colours.Foreground1,
                             },
                         },
